@@ -61,3 +61,35 @@ class Vinculo:
         except (httpx.HTTPError, ValueError) as e:
             log.error("pedido de validacao falhou: %s", type(e).__name__)
             return None
+
+    async def conta(self, telefone: str) -> dict | None:
+        """Numero validado: {"vinculado": True, "email": str, "conta": dict} com o resumo da conta (so leitura).
+        Nao validado: {"vinculado": False, "email": None}. None se o gateway falhar."""
+        try:
+            r = await self.http.get(
+                f"{self.url}/internal/whatsapp-vinculo/conta", params={"telefone": telefone}, headers=self._headers()
+            )
+            r.raise_for_status()
+            d = r.json()
+            if not d.get("vinculado"):
+                return {"vinculado": False, "email": None}
+            conta = d.get("conta")
+            return {"vinculado": True, "email": d.get("email"), "conta": conta if isinstance(conta, dict) else None}
+        except (httpx.HTTPError, ValueError) as e:
+            log.warning("resumo da conta falhou: %s", type(e).__name__)
+            return None
+
+    async def registrar_chamado(self, telefone: str, conversa_id: int, assunto: str, descricao: str) -> int | None:
+        """Registra a transferencia como chamado na conta (um por conversa). Numero do chamado ou None."""
+        try:
+            r = await self.http.post(
+                f"{self.url}/internal/whatsapp-vinculo/chamado",
+                json={"telefone": telefone, "conversa_id": conversa_id, "assunto": assunto, "descricao": descricao},
+                headers=self._headers(),
+            )
+            r.raise_for_status()
+            numero = r.json().get("numero")
+            return numero if isinstance(numero, int) else None
+        except (httpx.HTTPError, ValueError) as e:
+            log.error("registro do chamado falhou: %s", type(e).__name__)
+            return None

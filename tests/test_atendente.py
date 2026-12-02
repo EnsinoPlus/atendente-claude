@@ -7,8 +7,8 @@ import unittest
 import httpx
 
 from app.atendente import (
-    MENSAGEM_EMAIL_INVALIDO, MENSAGEM_LIMITE, MENSAGEM_LINK_ENVIADO, PREFIXO_HUMANO, PREFIXO_SUGESTAO, Atendente,
-    evento_relevante,
+    MENSAGEM_CHAMADO, MENSAGEM_EMAIL_INVALIDO, MENSAGEM_LIMITE, MENSAGEM_LINK_ENVIADO, PREFIXO_HUMANO, PREFIXO_SUGESTAO,
+    Atendente, dados_da_conta, evento_relevante,
 )
 from app.cerebro import Decisao, interpretar, montar_entrada
 from app.chatwoot import Chatwoot, Contato, Mensagem
@@ -79,9 +79,10 @@ class CerebroFalso:
         self.decisao = decisao
         self.chamadas = 0
 
-    async def decidir(self, mensagens, planos, situacao_numero=None):
+    async def decidir(self, mensagens, planos, situacao_numero=None, dados_conta=None):
         self.chamadas += 1
         self.situacao_numero = situacao_numero
+        self.dados_conta = dados_conta
         return self.decisao
 
 
@@ -554,15 +555,26 @@ class Versao(unittest.TestCase):
 
 
 class VinculoFalso:
-    def __init__(self, consulta=None, situacao="enviado"):
+    def __init__(self, consulta=None, situacao="enviado", conta_falha=False, numero_chamado=31):
         self.consulta_ret = consulta if consulta is not None else {"vinculado": False, "email": None}
         self.situacao = situacao
+        self.conta_falha = conta_falha
+        self.numero_chamado = numero_chamado
         self.pedidos = []
         self.consultas = []
+        self.chamados = []
 
     async def consultar(self, telefone):
-        self.consultas.append(telefone)
-        return self.consulta_ret
+        self.consultas.append(("consultar", telefone))
+        return {k: v for k, v in self.consulta_ret.items() if k != "conta"}
+
+    async def conta(self, telefone):
+        self.consultas.append(("conta", telefone))
+        return None if self.conta_falha else self.consulta_ret
+
+    async def registrar_chamado(self, telefone, conversa_id, assunto, descricao):
+        self.chamados.append((telefone, conversa_id, assunto, descricao))
+        return self.numero_chamado
 
     async def solicitar(self, telefone, email, contato_id, conversa_id):
         self.pedidos.append((telefone, email, contato_id, conversa_id))
@@ -582,7 +594,7 @@ class ValidacaoWhatsapp(unittest.IsolatedAsyncioTestCase):
         v = VinculoFalso({"vinculado": True, "email": "fulano@ex.com"})
         a, _ = com_vinculo(cfg(modo="automatico"), Decisao("responder", "Oi", "x"), v)
         await a.atender(7)
-        self.assertEqual(v.consultas, ["+5585996641461"])
+        self.assertEqual(v.consultas, [("conta", "+5585996641461")])
         self.assertIn("VALIDADO", a.cerebro.situacao_numero)
         self.assertIn("fu***@ex.com", a.cerebro.situacao_numero)
         self.assertNotIn("fulano@ex.com", a.cerebro.situacao_numero)
@@ -632,13 +644,70 @@ class ValidacaoWhatsapp(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(privada)
         self.assertIn("não é enviado", nota)
 
-    async def test_transferencia_de_numero_validado_leva_a_conta_para_a_equipe(self):
+    async def test_transferencia_de_numero_validado_vira_chamado_e_leva_a_conta_para_a_equipe(self):
         v = VinculoFalso({"vinculado": True, "email": "fulano@ex.com"})
         a, _ = com_vinculo(cfg(modo="automatico"), Decisao("passar_para_humano", "", "dúvida da assinatura"), v)
         await a.atender(7)
         self.assertEqual(a.chatwoot.enviadas[0], (7, MENSAGEM_TRANSFERENCIA, False))
-        self.assertIn("WhatsApp validado: conta fulano@ex.com", a.chatwoot.enviadas[1][1])
+        self.assertEqual(a.chatwoot.enviadas[1], (7, MENSAGEM_CHAMADO.format(numero=31), False))
+        cid, nota, privada = a.chatwoot.enviadas[2]
+        self.assertTrue(privada)
+        self.assertIn("WhatsApp validado: conta fulano@ex.com", nota)
+        self.assertIn("Chamado #31", nota)
+        [(tel, conversa, assunto, descricao)] = v.chamados
+        self.assertEqual((tel, conversa), ("+5585996641461", 7))
+        self.assertEqual(assunto, "WhatsApp: dúvida da assinatura")
+        self.assertNotIn("fulano@ex.com", descricao)
+        self.assertEqual(a.chatwoot.abertas, [7])
+
+    async def test_numero_nao_validado_nao_registra_chamado(self):
+        a, v = com_vinculo(cfg(modo="automatico"), Decisao("passar_para_humano", "", "x"))
+        await a.atender(7)
+        self.assertEqual(v.chamados, [])
+        self.assertEqual(len(a.chatwoot.enviadas), 2)
+
+    async def test_falha_ao_registrar_chamado_nao_atrapalha_a_transferencia(self):
+        v = VinculoFalso({"vinculado": True, "email": "fulano@ex.com"}, numero_chamado=None)
+        a, _ = com_vinculo(cfg(modo="automatico"), Decisao("passar_para_humano", "", "x"), v)
+        await a.atender(7)
+        self.assertEqual(a.chatwoot.enviadas[0], (7, MENSAGEM_TRANSFERENCIA, False))
         self.assertTrue(a.chatwoot.enviadas[1][2])
+        self.assertNotIn("Chamado #", a.chatwoot.enviadas[1][1])
+        self.assertEqual(a.chatwoot.abertas, [7])
+
+    async def test_modo_sugestao_nao_registra_chamado(self):
+        v = VinculoFalso({"vinculado": True, "email": "fulano@ex.com"})
+        a, _ = com_vinculo(cfg(), Decisao("passar_para_humano", "", "x"), v)
+        await a.atender(7)
+        self.assertEqual(v.chamados, [])
+
+    async def test_modelo_recebe_os_dados_da_conta_sem_o_email(self):
+        conta = {"primeiro_nome": "Fulano", "creditos": {"saldo": 42}, "assinaturas": [], "chamados": []}
+        v = VinculoFalso({"vinculado": True, "email": "fulano@ex.com", "conta": conta})
+        a, _ = com_vinculo(cfg(modo="automatico"), Decisao("responder", "Oi", "x"), v)
+        await a.atender(7)
+        self.assertIn('"saldo": 42', a.cerebro.dados_conta)
+        self.assertNotIn("fulano@ex.com", a.cerebro.dados_conta)
+
+    async def test_sem_resumo_da_conta_usa_a_consulta_simples(self):
+        v = VinculoFalso({"vinculado": True, "email": "fulano@ex.com", "conta": {"x": 1}}, conta_falha=True)
+        a, _ = com_vinculo(cfg(modo="automatico"), Decisao("responder", "Oi", "x"), v)
+        await a.atender(7)
+        self.assertEqual([c[0] for c in v.consultas], ["conta", "consultar"])
+        self.assertIn("VALIDADO", a.cerebro.situacao_numero)
+        self.assertIsNone(a.cerebro.dados_conta)
+
+    def test_dados_da_conta_so_para_numero_validado(self):
+        self.assertIsNone(dados_da_conta(None))
+        self.assertIsNone(dados_da_conta({"vinculado": False, "email": None}))
+        self.assertIsNone(dados_da_conta({"vinculado": True, "email": "a@b.com", "conta": None}))
+        self.assertIsNone(dados_da_conta({"vinculado": True, "email": "a@b.com", "conta": {"x": "y" * 7000}}))
+
+    def test_entrada_leva_os_dados_da_conta_so_quando_existem(self):
+        self.assertNotIn("Dados da conta", montar_entrada([Mensagem("cliente", "oi")], None))
+        texto = montar_entrada([Mensagem("cliente", "oi")], None, dados_conta='{"saldo": 1}')
+        self.assertIn('Dados da conta deste cliente (número validado', texto)
+        self.assertLess(texto.index('{"saldo": 1}'), texto.index("<conversa>"))
 
     def test_interpreta_pedir_validacao_e_ignora_email_em_outras_acoes(self):
         d = interpretar(json.dumps({"acao": "pedir_validacao", "resposta": "", "motivo": "x", "email": " a@b.com "}))
@@ -671,6 +740,32 @@ class VinculoHttp(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await v.solicitar("+5585996641461", "a@b.com", 9, 7), "enviado")
         self.assertTrue(all(r.headers["X-Internal-Secret"] == "s3gredo" for r in vistos))
         self.assertEqual(json.loads(vistos[1].content)["conversa_id"], 7)
+
+    async def test_cliente_http_do_resumo_e_do_chamado(self):
+        def responder(req: httpx.Request):
+            if req.url.path.endswith("/conta"):
+                tel = req.url.params["telefone"]
+                if tel.endswith("0000"):
+                    return httpx.Response(200, json={"ok": True, "vinculado": False})
+                return httpx.Response(200, json={"ok": True, "vinculado": True, "email": "a@b.com", "conta": {"creditos": {"saldo": 3}}})
+            if req.url.path.endswith("/chamado"):
+                corpo = json.loads(req.content)
+                return httpx.Response(200, json={"ok": True, "numero": 12, "novo": True, "eco": corpo})
+            return httpx.Response(404)
+
+        from app.vinculo import Vinculo
+        v = Vinculo("https://suite.teste", "s", httpx.AsyncClient(transport=httpx.MockTransport(responder)))
+        self.assertEqual(await v.conta("+5585996641461"), {"vinculado": True, "email": "a@b.com", "conta": {"creditos": {"saldo": 3}}})
+        self.assertEqual(await v.conta("+5585900000000"), {"vinculado": False, "email": None})
+        self.assertEqual(await v.registrar_chamado("+5585996641461", 7, "WhatsApp: x", "y"), 12)
+
+    async def test_falha_http_do_resumo_e_do_chamado_vira_none(self):
+        from app.vinculo import Vinculo
+        v = Vinculo("https://suite.teste", "s", httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(503))))
+        with self.assertLogs("atendente.vinculo", "WARNING"):
+            self.assertIsNone(await v.conta("+5585996641461"))
+        with self.assertLogs("atendente.vinculo", "ERROR"):
+            self.assertIsNone(await v.registrar_chamado("+5585996641461", 7, "a", "b"))
 
     async def test_falha_http_vira_none(self):
         from app.vinculo import Vinculo

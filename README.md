@@ -73,8 +73,18 @@ Com `GATEWAY_URL` e `WHATSAPP_VINCULO_SEGREDO` preenchidos, o robô pode ligar o
    próximas mensagens, o robô sabe que o número está validado. Nas transferências, a nota leva a conta confirmada.
 
 Só funciona no modo **automático**; no modo sugestão o robô só deixa uma nota. Sem as duas variáveis, fica desligada.
-Validado **não** dá ao robô acesso a dados da conta: ele continua transferindo dúvidas de assinatura, créditos e chamados.
 No gateway (Easypanel), cadastre o **mesmo** `WHATSAPP_VINCULO_SEGREDO`. Confira em `/diagnostico/<WEBHOOK_SEGREDO>`.
+
+**Número validado: consulta da conta (só leitura).** A cada mensagem, o robô pede ao gateway
+(`/internal/whatsapp-vinculo/conta`, código em `SUITE-INTEGRADO/gateway/whatsapp_conta.js`) um resumo da conta:
+assinaturas (Connect, Investigação Patrimonial, Dossiê Jud, Migrador, CCT), saldo e últimos gastos de créditos, e
+últimos chamados. O resumo vai no texto que o Claude lê (sem o e-mail; o Claude continua sem ferramentas), e ele pode
+responder "até quando vale minha assinatura", "quantos créditos tenho", "responderam meu chamado?". Qualquer ação na
+conta (cancelar, estornar, dar créditos) e qualquer problema de pagamento continuam indo para a equipe.
+
+Quando um número validado é transferido (modo automático), o atendimento vira **chamado** na conta (`mcp_chamados`,
+origem `whatsapp`, um por conversa) e o cliente recebe o número. O chamado fecha sozinho quando a conversa é resolvida
+no Chatwoot.
 
 ## Ligar o modo automático (só depois de alguns dias de sugestões boas)
 

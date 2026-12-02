@@ -1,6 +1,7 @@
 """Regras do atendimento: quais eventos tratar, espera, limite e o que publicar no Chatwoot."""
 
 import asyncio
+import json
 import logging
 import time
 from collections import defaultdict, deque
@@ -27,6 +28,17 @@ MENSAGEM_LIMITE = (
     "Por segurança, tente de novo amanhã, por favor."
 )
 MENSAGEM_EMAIL_INVALIDO = "Não consegui reconhecer esse e-mail. Pode conferir e enviar de novo, por favor?"
+# Numero validado: a transferencia tambem vira chamado na conta (o cliente ve o numero depois, pelo WhatsApp ou na IA).
+MENSAGEM_CHAMADO = "Seu atendimento foi registrado na sua conta como chamado nº {numero}."
+TAMANHO_MAX_DADOS_CONTA = 6000
+
+
+def dados_da_conta(consulta: dict | None) -> str | None:
+    """Resumo da conta (so numero validado) em JSON para o modelo. Nunca leva o e-mail."""
+    if not consulta or not consulta.get("vinculado") or not isinstance(consulta.get("conta"), dict):
+        return None
+    texto = json.dumps(consulta["conta"], ensure_ascii=False, indent=1)
+    return texto if len(texto) <= TAMANHO_MAX_DADOS_CONTA else None
 
 
 def situacao_do_numero(consulta: dict | None) -> str:
@@ -125,7 +137,9 @@ class Atendente:
             log.warning("conversa %s atingiu o limite de respostas por hora", conversa_id)
             return None
         contato, consulta = await self._numero(conversa_id)
-        decisao = await self.cerebro.decidir(mensagens, await self.planos.texto(), situacao_do_numero(consulta))
+        decisao = await self.cerebro.decidir(
+            mensagens, await self.planos.texto(), situacao_do_numero(consulta), dados_da_conta(consulta)
+        )
         log.info("conversa %s: %s (%s)", conversa_id, decisao.acao, decisao.motivo)
         await self.publicar(conversa_id, decisao, contato, consulta)
         return decisao
@@ -141,7 +155,11 @@ class Atendente:
             return None, None
         if not contato or not contato.telefone:
             return contato, None
-        return contato, await self.vinculo.consultar(contato.telefone)
+        # O resumo da conta ja diz se o numero esta validado; se ele falhar, ao menos a situacao do numero.
+        consulta = await self.vinculo.conta(contato.telefone)
+        if consulta is None:
+            consulta = await self.vinculo.consultar(contato.telefone)
+        return contato, consulta
 
     async def _pedir_validacao(self, conversa_id: int, d: Decisao, contato: Contato | None, consulta: dict | None) -> Decisao | None:
         """Envia o link (modo automatico). Devolve uma Decisao de transferencia se nao der para seguir."""
@@ -169,6 +187,18 @@ class Atendente:
         await self.chatwoot.enviar(conversa_id, MENSAGEM_LINK_ENVIADO, privada=False)
         await self.chatwoot.enviar(conversa_id, PREFIXO_VALIDACAO + f"link pedido para o e-mail {email}.", privada=True)
         return None
+
+    async def _registrar_chamado(
+        self, conversa_id: int, motivo: str, contato: Contato | None, consulta: dict | None
+    ) -> int | None:
+        """Numero validado: a transferencia vira chamado na conta (um por conversa). None quando nao se aplica ou falha."""
+        if not self.vinculo or not contato or not contato.telefone or not consulta or not consulta.get("vinculado"):
+            return None
+        descricao = motivo.split("\nWhatsApp validado:")[0].strip() or "Atendimento pelo WhatsApp"
+        assunto = descricao.splitlines()[0][:110]
+        return await self.vinculo.registrar_chamado(
+            contato.telefone, conversa_id, f"WhatsApp: {assunto}", f"Transferido pelo atendente do WhatsApp. {descricao}"
+        )
 
     async def publicar(self, conversa_id: int, d: Decisao, contato: Contato | None = None, consulta: dict | None = None) -> None:
         if d.acao == "nao_responder":
@@ -198,7 +228,12 @@ class Atendente:
             return
         # passar_para_humano: mensagem fixa (nunca texto do modelo), nota, atribuicao e fila aberta
         await self.chatwoot.enviar(conversa_id, self.cfg.mensagem_transferencia, privada=False)
-        await self.chatwoot.enviar(conversa_id, PREFIXO_HUMANO + (d.motivo or "não informado"), privada=True)
+        motivo = d.motivo or "não informado"
+        numero = await self._registrar_chamado(conversa_id, motivo, contato, consulta)
+        if numero:
+            await self.chatwoot.enviar(conversa_id, MENSAGEM_CHAMADO.format(numero=numero), privada=False)
+            motivo += f"\nChamado #{numero} registrado na conta (fecha sozinho quando esta conversa for resolvida)."
+        await self.chatwoot.enviar(conversa_id, PREFIXO_HUMANO + motivo, privada=True)
         if self.cfg.atendente_humano_id:
             try:
                 await self.chatwoot.atribuir(conversa_id, self.cfg.atendente_humano_id)
