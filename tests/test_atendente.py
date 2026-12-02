@@ -775,6 +775,20 @@ class VinculoHttp(unittest.IsolatedAsyncioTestCase):
         with self.assertLogs("atendente.vinculo", "ERROR"):
             self.assertIsNone(await v.solicitar("+5585996641461", "a@b.com", 9, 7))
 
+    async def test_conversa_resolvida_e_reaberta_comeca_um_atendimento_novo(self):
+        payload = [
+            {"created_at": 1, "message_type": 0, "content": "oi"},
+            {"created_at": 2, "message_type": 1, "private": True, "content": PREFIXO_HUMANO + "x"},
+            {"created_at": 3, "message_type": 2, "content": "Conversa foi marcada como resolvida por Fulano"},
+            {"created_at": 4, "message_type": 0, "content": "quantos créditos eu tenho?"},
+            {"created_at": 5, "message_type": 2, "content": "O sistema reabriu a conversa devido a uma nova mensagem recebida."},
+        ]
+        c = Chatwoot("http://cw", 1, "t", httpx.AsyncClient(transport=httpx.MockTransport(
+            lambda req: httpx.Response(200, json={"payload": payload}))))
+        self.assertEqual(await c.mensagens(7, 20), [Mensagem("cliente", "quantos créditos eu tenho?")])
+        payload[2]["content"] = "Conversation was marked resolved by system due to 1 days of inactivity"
+        self.assertEqual(len(await c.mensagens(7, 20)), 1)
+
     async def test_chatwoot_le_o_telefone_do_contato_da_conversa(self):
         def responder(req):
             return httpx.Response(200, json={"meta": {"sender": {"id": 9, "phone_number": "+5585996641461"}}})

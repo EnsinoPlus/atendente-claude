@@ -1,6 +1,7 @@
 """Cliente minimo da API do Chatwoot (mesmo padrao do TARZAP e do Calc Machine v3)."""
 
 import logging
+import re
 from dataclasses import dataclass
 
 import httpx
@@ -10,6 +11,8 @@ log = logging.getLogger("atendente.chatwoot")
 # message_type no Chatwoot: 0 = incoming (cliente), 1 = outgoing (equipe/robo),
 # 2 = activity (eventos do sistema), 3 = template.
 INCOMING, OUTGOING, ACTIVITY = 0, 1, 2
+# Evento de sistema de conversa resolvida, em portugues ("marcada como resolvida por ...") ou ingles ("marked resolved").
+RESOLVIDA = re.compile(r"resolvid|resolved", re.IGNORECASE)
 
 
 @dataclass
@@ -55,13 +58,19 @@ class Chatwoot:
         return resp.json() if resp.content else {}
 
     async def mensagens(self, conversa_id: int, limite: int) -> list[Mensagem]:
-        """Mensagens da conversa em ordem cronologica, sem eventos de sistema."""
+        """Mensagens do atendimento atual em ordem cronologica, sem eventos de sistema.
+
+        O Chatwoot reabre a MESMA conversa quando o cliente escreve depois de ela ser resolvida. Cada resolucao encerra um
+        atendimento: o que veio antes (inclusive a nota de transferencia, que cala o robo) nao vale para o novo."""
         dados = await self._chamar("GET", f"/conversations/{conversa_id}/messages")
         brutas = sorted(dados.get("payload") or [], key=lambda m: m.get("created_at") or 0)
         saida: list[Mensagem] = []
         for m in brutas:
             texto = (m.get("content") or "").strip()
             tipo = m.get("message_type")
+            if tipo == ACTIVITY and RESOLVIDA.search(texto):
+                saida = []
+                continue
             if not texto or tipo not in (INCOMING, OUTGOING):
                 continue
             if m.get("private"):
