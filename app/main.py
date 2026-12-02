@@ -14,6 +14,7 @@ from .atendente import Atendente
 from .cerebro import Cerebro, claude_instalado, token_configurado
 from .chatwoot import Chatwoot
 from .planos import Planos
+from .vinculo import Vinculo
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("atendente.main")
@@ -38,6 +39,10 @@ app = FastAPI(title="Atendente EnsinoPlus")
 _atendente: Atendente | None = None
 
 
+def validacao_ligada() -> bool:
+    return bool(CFG.gateway_url and CFG.vinculo_segredo)
+
+
 def atendente() -> Atendente:
     global _atendente
     if _atendente is None:
@@ -46,6 +51,7 @@ def atendente() -> Atendente:
             Chatwoot(CFG.chatwoot_url, CFG.chatwoot_account_id, CFG.chatwoot_api_token),
             Cerebro(CFG),
             Planos(CFG.planos_url),
+            vinculo=Vinculo(CFG.gateway_url, CFG.vinculo_segredo) if validacao_ligada() else None,
         )
     return _atendente
 
@@ -71,6 +77,7 @@ async def saude() -> dict:
         "mensagem_transferencia": CFG.mensagem_transferencia,
         "claude_instalado": claude_instalado(),
         "token_configurado": token_configurado(),
+        "validacao_whatsapp": validacao_ligada(),
         "tamanhos": {
             "webhook_segredo": len(CFG.webhook_segredo),
             "chatwoot_token": len(CFG.chatwoot_api_token),
@@ -89,6 +96,10 @@ async def diagnostico(segredo: str):
         "chatwoot": await a.chatwoot.perfil(),
         "atendente_humano": await a.chatwoot.conferir_agente(CFG.atendente_humano_id, CFG.inbox_ids),
         "claude": await a.cerebro.testar(),
+        # Consulta um numero qualquer: so confere se o gateway responde e aceita o segredo.
+        "validacao_whatsapp": (
+            {"ok": (await a.vinculo.consultar("5500000000000")) is not None} if a.vinculo else {"ok": False, "erro": "desligada"}
+        ),
     }
 
 

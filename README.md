@@ -58,6 +58,24 @@ Almir (se `ATENDENTE_HUMANO_ID` estiver preenchido), deixa a conversa aberta e n
    - Evento: **Mensagem criada** (só esse).
 6. Mande uma mensagem de teste pelo WhatsApp e veja a nota interna aparecer na conversa (~20 s).
 
+## Validação do WhatsApp (ligar o número à conta da Suite)
+
+Com `GATEWAY_URL` e `WHATSAPP_VINCULO_SEGREDO` preenchidos, o robô pode ligar o número da conversa a uma conta da Suite:
+
+1. Quando o cliente pede, ou quando a dúvida é sobre a própria conta, o robô oferece **uma vez** a validação e pede
+   **só o e-mail** da conta.
+2. O robô pede ao gateway da Suite (`/internal/whatsapp-vinculo/solicitar`, código em
+   `SUITE-INTEGRADO/gateway/whatsapp_vinculo.js`) para enviar um link a esse e-mail, e manda ao cliente uma
+   **mensagem fixa**, igual com ou sem conta (ninguém descobre quem é cliente).
+3. A pessoa abre o link e **confirma entrando com a conta** (só clicar não basta). A página mostra o número e tem o
+   botão "Não fui eu". O link vale 30 min e serve uma vez; limite de 3 pedidos por número e por e-mail a cada 24 h.
+4. Confirmado: o contato no Chatwoot ganha `suite_email` e `whatsapp_validado`, a conversa ganha uma nota interna e, nas
+   próximas mensagens, o robô sabe que o número está validado. Nas transferências, a nota leva a conta confirmada.
+
+Só funciona no modo **automático**; no modo sugestão o robô só deixa uma nota. Sem as duas variáveis, fica desligada.
+Validado **não** dá ao robô acesso a dados da conta: ele continua transferindo dúvidas de assinatura, créditos e chamados.
+No gateway (Easypanel), cadastre o **mesmo** `WHATSAPP_VINCULO_SEGREDO`. Confira em `/diagnostico/<WEBHOOK_SEGREDO>`.
+
 ## Ligar o modo automático (só depois de alguns dias de sugestões boas)
 
 Troque `MODO=automatico` no Easypanel e reimplante. Para parar na hora: `MODO=desligado`.

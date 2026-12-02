@@ -51,6 +51,10 @@ class Config:
     # Id do agente "Almir Sousa" no Chatwoot. Se preenchido, a conversa e atribuida a ele ao transferir.
     atendente_humano_id: int | None = None
 
+    # Validacao do WhatsApp (liga o numero a conta da Suite) pelo gateway da Suite. Vazio = desligada.
+    gateway_url: str = ""
+    vinculo_segredo: str = ""
+
 
 def carregar() -> Config:
     modo = os.getenv("MODO", "sugestao").strip().lower()
@@ -73,4 +77,6 @@ def carregar() -> Config:
         suporte_whatsapp=os.getenv("SUPORTE_WHATSAPP", "https://wa.me/5585996641461"),
         mensagem_transferencia=os.getenv("MENSAGEM_TRANSFERENCIA", MENSAGEM_TRANSFERENCIA),
         atendente_humano_id=int(os.getenv("ATENDENTE_HUMANO_ID")) if os.getenv("ATENDENTE_HUMANO_ID") else None,
+        gateway_url=os.getenv("GATEWAY_URL", "").rstrip("/"),
+        vinculo_segredo=os.getenv("WHATSAPP_VINCULO_SEGREDO", "").strip(),
     )

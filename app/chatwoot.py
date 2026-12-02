@@ -18,6 +18,12 @@ class Mensagem:
     texto: str
 
 
+@dataclass
+class Contato:
+    id: int
+    telefone: str  # como o Chatwoot guarda: "+5585999999999" (vazio fora do WhatsApp)
+
+
 class Chatwoot:
     def __init__(self, url: str, conta: int, token: str, http: httpx.AsyncClient | None = None):
         self.raiz = f"{url}/api/v1"
@@ -66,6 +72,14 @@ class Chatwoot:
                 autor = "equipe"
             saida.append(Mensagem(autor=autor, texto=texto))
         return saida[-limite:]
+
+    async def contato(self, conversa_id: int) -> Contato | None:
+        """Quem escreve na conversa (meta.sender). O telefone vem do WhatsApp: e o numero de onde a mensagem chegou."""
+        dados = await self._chamar("GET", f"/conversations/{conversa_id}")
+        sender = (dados.get("meta") or {}).get("sender") or {}
+        if not sender.get("id"):
+            return None
+        return Contato(id=sender["id"], telefone=(sender.get("phone_number") or "").strip())
 
     async def enviar(self, conversa_id: int, texto: str, privada: bool) -> None:
         await self._chamar(

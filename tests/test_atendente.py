@@ -6,9 +6,12 @@ import unittest
 
 import httpx
 
-from app.atendente import PREFIXO_HUMANO, PREFIXO_SUGESTAO, Atendente, evento_relevante
+from app.atendente import (
+    MENSAGEM_EMAIL_INVALIDO, MENSAGEM_LIMITE, MENSAGEM_LINK_ENVIADO, PREFIXO_HUMANO, PREFIXO_SUGESTAO, Atendente,
+    evento_relevante,
+)
 from app.cerebro import Decisao, interpretar, montar_entrada
-from app.chatwoot import Chatwoot, Mensagem
+from app.chatwoot import Chatwoot, Contato, Mensagem
 from app.config import MENSAGEM_TRANSFERENCIA, Config
 from app.planos import Planos, formatar
 
@@ -67,14 +70,18 @@ class ChatwootFalso:
     async def abrir_para_equipe(self, conversa_id):
         self.abertas.append(conversa_id)
 
+    async def contato(self, conversa_id):
+        return Contato(id=9, telefone="+5585996641461")
+
 
 class CerebroFalso:
     def __init__(self, decisao):
         self.decisao = decisao
         self.chamadas = 0
 
-    async def decidir(self, mensagens, planos):
+    async def decidir(self, mensagens, planos, situacao_numero=None):
         self.chamadas += 1
+        self.situacao_numero = situacao_numero
         return self.decisao
 
 
@@ -544,6 +551,141 @@ class Versao(unittest.TestCase):
             (raiz / "conhecimento" / "b.md").write_bytes(b"outro\n")
             self.assertNotEqual(impressao_do_codigo(raiz), v1)
             self.assertEqual(len(v1), 10)
+
+
+class VinculoFalso:
+    def __init__(self, consulta=None, situacao="enviado"):
+        self.consulta_ret = consulta if consulta is not None else {"vinculado": False, "email": None}
+        self.situacao = situacao
+        self.pedidos = []
+        self.consultas = []
+
+    async def consultar(self, telefone):
+        self.consultas.append(telefone)
+        return self.consulta_ret
+
+    async def solicitar(self, telefone, email, contato_id, conversa_id):
+        self.pedidos.append((telefone, email, contato_id, conversa_id))
+        return self.situacao
+
+
+def com_vinculo(c: Config, decisao, vinculo=None):
+    v = vinculo or VinculoFalso()
+    return Atendente(c, ChatwootFalso([Mensagem("cliente", "fulano@ex.com")]), CerebroFalso(decisao), PlanosFalso(), vinculo=v), v
+
+
+PEDIR = Decisao("pedir_validacao", "", "aceitou validar", "Fulano@Ex.com")
+
+
+class ValidacaoWhatsapp(unittest.IsolatedAsyncioTestCase):
+    async def test_modelo_recebe_a_situacao_do_numero_sem_o_email_inteiro(self):
+        v = VinculoFalso({"vinculado": True, "email": "fulano@ex.com"})
+        a, _ = com_vinculo(cfg(modo="automatico"), Decisao("responder", "Oi", "x"), v)
+        await a.atender(7)
+        self.assertEqual(v.consultas, ["+5585996641461"])
+        self.assertIn("VALIDADO", a.cerebro.situacao_numero)
+        self.assertIn("fu***@ex.com", a.cerebro.situacao_numero)
+        self.assertNotIn("fulano@ex.com", a.cerebro.situacao_numero)
+
+    async def test_sem_gateway_a_validacao_fica_indisponivel(self):
+        a = atendente(cfg(modo="automatico"), [Mensagem("cliente", "Oi")])
+        await a.atender(7)
+        self.assertIn("indisponível", a.cerebro.situacao_numero)
+
+    async def test_pedir_validacao_envia_link_e_mensagem_fixa(self):
+        a, v = com_vinculo(cfg(modo="automatico"), PEDIR)
+        await a.atender(7)
+        self.assertEqual(v.pedidos, [("+5585996641461", "fulano@ex.com", 9, 7)])
+        self.assertEqual(a.chatwoot.enviadas[0], (7, MENSAGEM_LINK_ENVIADO, False))
+        cid, nota, privada = a.chatwoot.enviadas[1]
+        self.assertTrue(privada)
+        self.assertIn("fulano@ex.com", nota)
+        self.assertEqual(a.chatwoot.abertas, [])
+
+    async def test_email_invalido_pede_de_novo_sem_chamar_o_gateway(self):
+        a, v = com_vinculo(cfg(modo="automatico"), Decisao("pedir_validacao", "", "x", "sem arroba"))
+        await a.atender(7)
+        self.assertEqual(v.pedidos, [])
+        self.assertEqual(a.chatwoot.enviadas, [(7, MENSAGEM_EMAIL_INVALIDO, False)])
+
+    async def test_limite_avisa_o_cliente(self):
+        a, _ = com_vinculo(cfg(modo="automatico"), PEDIR, VinculoFalso(situacao="limite"))
+        await a.atender(7)
+        self.assertEqual(a.chatwoot.enviadas[0], (7, MENSAGEM_LIMITE, False))
+
+    async def test_falha_no_gateway_transfere(self):
+        a, _ = com_vinculo(cfg(modo="automatico"), PEDIR, VinculoFalso(situacao=None))
+        await a.atender(7)
+        self.assertEqual(a.chatwoot.enviadas[0], (7, MENSAGEM_TRANSFERENCIA, False))
+        self.assertEqual(a.chatwoot.abertas, [7])
+
+    async def test_validacao_desligada_transfere(self):
+        a = atendente(cfg(modo="automatico"), [Mensagem("cliente", "fulano@ex.com")], PEDIR)
+        await a.atender(7)
+        self.assertEqual(a.chatwoot.enviadas[0], (7, MENSAGEM_TRANSFERENCIA, False))
+
+    async def test_modo_sugestao_nao_envia_link(self):
+        a, v = com_vinculo(cfg(), PEDIR)
+        await a.atender(7)
+        self.assertEqual(v.pedidos, [])
+        [(cid, nota, privada)] = a.chatwoot.enviadas
+        self.assertTrue(privada)
+        self.assertIn("não é enviado", nota)
+
+    async def test_transferencia_de_numero_validado_leva_a_conta_para_a_equipe(self):
+        v = VinculoFalso({"vinculado": True, "email": "fulano@ex.com"})
+        a, _ = com_vinculo(cfg(modo="automatico"), Decisao("passar_para_humano", "", "dúvida da assinatura"), v)
+        await a.atender(7)
+        self.assertEqual(a.chatwoot.enviadas[0], (7, MENSAGEM_TRANSFERENCIA, False))
+        self.assertIn("WhatsApp validado: conta fulano@ex.com", a.chatwoot.enviadas[1][1])
+        self.assertTrue(a.chatwoot.enviadas[1][2])
+
+    def test_interpreta_pedir_validacao_e_ignora_email_em_outras_acoes(self):
+        d = interpretar(json.dumps({"acao": "pedir_validacao", "resposta": "", "motivo": "x", "email": " a@b.com "}))
+        self.assertEqual((d.acao, d.email), ("pedir_validacao", "a@b.com"))
+        self.assertEqual(interpretar(json.dumps({"acao": "responder", "resposta": "Oi", "email": "a@b.com"})).email, "")
+
+    def test_entrada_leva_a_situacao_do_numero(self):
+        texto = montar_entrada([Mensagem("cliente", "oi")], None, situacao_numero="NÃO validado.")
+        self.assertIn("Validação do WhatsApp deste cliente: NÃO validado.", texto)
+
+    def test_base_ensina_a_validacao(self):
+        from app.cerebro import CONHECIMENTO
+        self.assertIn("pedir_validacao", CONHECIMENTO)
+        self.assertIn("Nunca diga se um e-mail tem ou não conta", CONHECIMENTO)
+
+
+class VinculoHttp(unittest.IsolatedAsyncioTestCase):
+    async def test_cliente_http_manda_o_segredo_e_le_as_respostas(self):
+        vistos = []
+
+        def responder(req: httpx.Request):
+            vistos.append(req)
+            if req.url.path.endswith("/consultar"):
+                return httpx.Response(200, json={"ok": True, "vinculado": True, "email": "a@b.com"})
+            return httpx.Response(200, json={"ok": True, "situacao": "enviado"})
+
+        from app.vinculo import Vinculo
+        v = Vinculo("https://suite.teste/", "s3gredo", httpx.AsyncClient(transport=httpx.MockTransport(responder)))
+        self.assertEqual(await v.consultar("+5585996641461"), {"vinculado": True, "email": "a@b.com"})
+        self.assertEqual(await v.solicitar("+5585996641461", "a@b.com", 9, 7), "enviado")
+        self.assertTrue(all(r.headers["X-Internal-Secret"] == "s3gredo" for r in vistos))
+        self.assertEqual(json.loads(vistos[1].content)["conversa_id"], 7)
+
+    async def test_falha_http_vira_none(self):
+        from app.vinculo import Vinculo
+        v = Vinculo("https://suite.teste", "s", httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(503))))
+        with self.assertLogs("atendente.vinculo", "WARNING"):
+            self.assertIsNone(await v.consultar("+5585996641461"))
+        with self.assertLogs("atendente.vinculo", "ERROR"):
+            self.assertIsNone(await v.solicitar("+5585996641461", "a@b.com", 9, 7))
+
+    async def test_chatwoot_le_o_telefone_do_contato_da_conversa(self):
+        def responder(req):
+            return httpx.Response(200, json={"meta": {"sender": {"id": 9, "phone_number": "+5585996641461"}}})
+
+        c = Chatwoot("http://cw", 1, "t", httpx.AsyncClient(transport=httpx.MockTransport(responder)))
+        self.assertEqual(await c.contato(7), Contato(9, "+5585996641461"))
 
 
 if __name__ == "__main__":
