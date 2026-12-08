@@ -10,6 +10,7 @@ from pathlib import Path
 from fastapi import FastAPI, Request, Response
 
 from . import config
+from .assistente_ia import AssistenteIA
 from .atendente import Atendente
 from .cerebro import Cerebro, claude_instalado, token_configurado
 from .chatwoot import Chatwoot
@@ -101,6 +102,27 @@ async def diagnostico(segredo: str):
             {"ok": (await a.vinculo.consultar("5500000000000")) is not None} if a.vinculo else {"ok": False, "erro": "desligada"}
         ),
     }
+
+
+_assistente_ia: AssistenteIA | None = None
+
+
+def assistente_ia() -> AssistenteIA:
+    global _assistente_ia
+    if _assistente_ia is None:
+        _assistente_ia = AssistenteIA(Planos(CFG.planos_url))
+    return _assistente_ia
+
+
+@app.post("/ia/{segredo}/v1/{caminho:path}")
+async def ia_do_chatwoot(segredo: str, caminho: str, request: Request) -> Response:
+    """Botao ✨ do Chatwoot. No super admin: CAPTAIN_OPEN_AI_ENDPOINT = http://<este app>:8000/ia/<WEBHOOK_SEGREDO>"""
+    if not segredo_valido(segredo):
+        return Response(status_code=403)
+    status, corpo, tipo = await assistente_ia().encaminhar(
+        caminho, await request.body(), request.headers.get("authorization", "")
+    )
+    return Response(content=corpo, status_code=status, media_type=tipo)
 
 
 @app.post("/webhooks/chatwoot/{segredo}")
