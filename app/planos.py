@@ -19,6 +19,18 @@ def _brl(valor: float) -> str:
     return f"R$ {inteiro.replace(',', '.')},{centavos}"
 
 
+_NOMES_FORMA = {"pix_recorrente": "Pix", "pix": "Pix", "card": "cartao"}
+
+
+def _preco(p: dict) -> str:
+    """Preco do plano; se as formas de pagamento custam diferente (ex.: anual Pix 897, cartao 970), mostra cada uma."""
+    precos = p.get("prices") if isinstance(p.get("prices"), dict) else {}
+    valores = {forma: float(v) for forma, v in precos.items() if isinstance(v, (int, float))}
+    if len(set(valores.values())) > 1:
+        return "; ".join(f"{_NOMES_FORMA.get(f, f)} {_brl(v)}" for f, v in valores.items())
+    return _brl(float(p.get("price_brl") or 0))
+
+
 def formatar(dados: dict) -> str:
     linhas = []
     for p in dados.get("plans") or []:
@@ -29,7 +41,7 @@ def formatar(dados: dict) -> str:
             juros = "sem juros" if p.get("cartao_sem_juros") else "com juros"
             extra = f"; cartao em ate {p['cartao_parcelas_max']}x {juros}"
         linhas.append(
-            f"- {p.get('name')}: {_brl(float(p.get('price_brl') or 0))} por {p.get('duration_days')} dias"
+            f"- {p.get('name')}: {_preco(p)} por {p.get('duration_days')} dias"
             f" (formas: {formas}; renovam sozinhas: {renovam}{extra}). Link: {p.get('link')}"
         )
     teste = dados.get("teste_gratis") or {}

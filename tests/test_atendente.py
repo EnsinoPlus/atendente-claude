@@ -799,3 +799,18 @@ class VinculoHttp(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PrecoPorForma(unittest.TestCase):
+    def test_anual_com_preco_diferente_no_cartao_mostra_os_dois(self):
+        dados = {"success": True, "plans": [
+            {"name": "CALC MACHINE CONNECT - ANUAL", "duration_days": 365, "price_brl": 897,
+             "prices": {"pix_recorrente": 897, "card": 970}, "formas_disponiveis": ["pix_recorrente", "card"],
+             "renovam_sozinhas": ["pix_recorrente"], "link": "x"},
+            {"name": "CALC MACHINE CONNECT - MENSAL", "duration_days": 30, "price_brl": 99.7,
+             "prices": {"pix_recorrente": 99.7, "card": 99.7}, "formas_disponiveis": ["card"],
+             "renovam_sozinhas": ["card"], "link": "y"},
+        ]}
+        texto = formatar(dados)
+        self.assertIn("ANUAL: Pix R$ 897,00; cartao R$ 970,00 por 365 dias", texto)
+        self.assertIn("MENSAL: R$ 99,70 por 30 dias", texto)
