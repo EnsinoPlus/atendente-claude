@@ -9,7 +9,8 @@ OpenAI, com a chave da integracao OpenAI no cabecalho Authorization. Com esse en
 - **Demais funcoes** (melhorar texto, corrigir ortografia, trocar o tom, resumir, etiquetas): passam sem mudanca,
   para a IA nao enfiar informacao de produto num texto que so devia ser reescrito.
 
-O pedido segue para a OpenAI com a mesma chave; a resposta volta ao Chatwoot como veio. Nada da conversa e gravado
+O pedido segue para o destino (IA_DESTINO_URL, o 9router) com a mesma chave; a resposta volta ao Chatwoot
+como veio. Nada da conversa e gravado
 em log.
 """
 
@@ -132,8 +133,8 @@ class AssistenteIA:
                 headers={"Authorization": autorizacao, "Content-Type": "application/json"},
             )
         except httpx.HTTPError as e:
-            log.error("✨ falha ao falar com a OpenAI: %s", type(e).__name__)
-            return 502, b'{"error":{"message":"falha ao falar com a OpenAI"}}', "application/json"
+            log.error("✨ falha ao falar com o destino da IA: %s", type(e).__name__)
+            return 502, b'{"error":{"message":"falha ao falar com o destino da IA"}}', "application/json"
         if resp.status_code >= 400:
-            log.warning("✨ OpenAI respondeu %s", resp.status_code)
+            log.warning("✨ destino da IA respondeu %s", resp.status_code)
         return resp.status_code, resp.content, resp.headers.get("content-type", "application/json")

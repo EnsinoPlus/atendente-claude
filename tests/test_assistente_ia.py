@@ -146,3 +146,17 @@ class Rota(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Destino(unittest.TestCase):
+    def test_destino_padrao_e_o_9router_e_a_variavel_troca(self):
+        import os
+
+        from app import config
+        os.environ.pop("IA_DESTINO_URL", None)
+        self.assertEqual(config.carregar().ia_destino_url, "https://ensinoplus-9router.n697dr.easypanel.host")
+        os.environ["IA_DESTINO_URL"] = "https://api.openai.com/"
+        try:
+            self.assertEqual(config.carregar().ia_destino_url, "https://api.openai.com")
+        finally:
+            os.environ.pop("IA_DESTINO_URL", None)

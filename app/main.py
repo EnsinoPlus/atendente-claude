@@ -110,7 +110,7 @@ _assistente_ia: AssistenteIA | None = None
 def assistente_ia() -> AssistenteIA:
     global _assistente_ia
     if _assistente_ia is None:
-        _assistente_ia = AssistenteIA(Planos(CFG.planos_url))
+        _assistente_ia = AssistenteIA(Planos(CFG.planos_url), openai_url=CFG.ia_destino_url)
     return _assistente_ia
 
 

@@ -10,6 +10,9 @@ MENSAGEM_TRANSFERENCIA = (
 )
 
 
+IA_DESTINO_PADRAO = "https://ensinoplus-9router.n697dr.easypanel.host"
+
+
 def _lista_int(valor: str) -> frozenset[int]:
     itens = [v.strip() for v in (valor or "").split(",") if v.strip()]
     return frozenset(int(v) for v in itens)
@@ -55,6 +58,10 @@ class Config:
     gateway_url: str = ""
     vinculo_segredo: str = ""
 
+    # Para onde o intermediario do botao ✨ repassa os pedidos (API no formato da OpenAI, sem o /v1).
+    # O Chatwoot usa o 9router (o mesmo que estava no campo "Endpoint" do Captain); a chave vem do Chatwoot.
+    ia_destino_url: str = IA_DESTINO_PADRAO
+
 
 def carregar() -> Config:
     modo = os.getenv("MODO", "sugestao").strip().lower()
@@ -79,4 +86,5 @@ def carregar() -> Config:
         atendente_humano_id=int(os.getenv("ATENDENTE_HUMANO_ID")) if os.getenv("ATENDENTE_HUMANO_ID") else None,
         gateway_url=os.getenv("GATEWAY_URL", "").rstrip("/"),
         vinculo_segredo=os.getenv("WHATSAPP_VINCULO_SEGREDO", "").strip(),
+        ia_destino_url=(os.getenv("IA_DESTINO_URL", "").strip() or IA_DESTINO_PADRAO).rstrip("/"),
     )

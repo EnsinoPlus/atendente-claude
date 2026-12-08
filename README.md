@@ -94,11 +94,12 @@ intermediário (`app/assistente_ia.py`, rota `POST /ia/<WEBHOOK_SEGREDO>/v1/chat
 - **Sugerir resposta** e o refinamento dela recebem os fatos de `conhecimento/atendimento.md` (de "## A empresa"
   até antes de "## Validação do WhatsApp") e os preços oficiais do momento.
 - Melhorar texto, corrigir ortografia, trocar o tom, resumir e etiquetas passam sem mudança.
-- O pedido segue para a OpenAI com a chave da integração OpenAI do Chatwoot (a chave continua sendo da OpenAI).
+- O pedido segue para `IA_DESTINO_URL` (padrão: o 9router, `https://ensinoplus-9router.n697dr.easypanel.host`, que era o
+  endpoint do Captain antes) com a mesma chave e o mesmo modelo que o Chatwoot manda.
 
 Para ligar: no super admin do Chatwoot, **Configurações do app → Captain** (`/super_admin/app_config?config=captain`),
 campo **OpenAI API Endpoint**: `http://ensinoplus_atendente-claude:8000/ia/<WEBHOOK_SEGREDO>` (sem `/v1` no fim).
-Para desligar, apague o campo. Se o nome da seção "## A empresa" ou "## Validação do WhatsApp" mudar, os testes falham.
+Para desligar, volte o campo para o endereço do 9router. Se o nome da seção "## A empresa" ou "## Validação do WhatsApp" mudar, os testes falham.
 
 ## Ligar o modo automático (só depois de alguns dias de sugestões boas)
 
