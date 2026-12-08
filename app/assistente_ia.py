@@ -102,6 +102,19 @@ def enriquecer(corpo: dict, fatos: str, planos: str | None) -> dict:
     return novo
 
 
+def instrucoes_como_system(corpo: dict) -> dict:
+    """O Chatwoot (ruby_llm) manda as instrucoes com o papel "developer", e o 9router descarta esse papel ao
+    repassar para o Claude: a IA respondia sem instrucao nenhuma. Com "system" o 9router as entrega."""
+    msgs = corpo.get("messages")
+    if not isinstance(msgs, list) or not any(isinstance(m, dict) and m.get("role") == "developer" for m in msgs):
+        return corpo
+    novo = dict(corpo)
+    novo["messages"] = [
+        {**m, "role": "system"} if isinstance(m, dict) and m.get("role") == "developer" else m for m in msgs
+    ]
+    return novo
+
+
 class AssistenteIA:
     def __init__(self, planos, http: httpx.AsyncClient | None = None, openai_url: str = OPENAI_URL, fatos: str = FATOS):
         self.planos = planos
@@ -124,7 +137,8 @@ class AssistenteIA:
             corpo = enriquecer(corpo, self.fatos, await self.planos.texto())
             log.info("✨ sugestao de resposta: informacoes da Ensino Plus incluidas (modelo %s)", corpo.get("model"))
         else:
-            log.info("✨ pedido repassado sem mudanca (modelo %s)", corpo.get("model"))
+            log.info("✨ pedido repassado so com o papel das instrucoes ajustado (modelo %s)", corpo.get("model"))
+        corpo = instrucoes_como_system(corpo)
 
         try:
             resp = await self.http.post(

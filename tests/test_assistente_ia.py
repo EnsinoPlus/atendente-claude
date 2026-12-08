@@ -160,3 +160,20 @@ class Destino(unittest.TestCase):
             self.assertEqual(config.carregar().ia_destino_url, "https://api.openai.com")
         finally:
             os.environ.pop("IA_DESTINO_URL", None)
+
+
+class PapelDasInstrucoes(unittest.IsolatedAsyncioTestCase):
+    async def test_developer_vira_system_em_todos_os_pedidos(self):
+        recebidos = []
+
+        def responder(req):
+            recebidos.append(json.loads(req.content))
+            return httpx.Response(200, json={"choices": []})
+
+        ia = AssistenteIA(PlanosFalso(), http=httpx.AsyncClient(transport=httpx.MockTransport(responder)))
+        for sistema in (SUGESTAO, MELHORAR):
+            await ia.encaminhar("chat/completions", json.dumps(pedido(sistema, papel="developer")).encode(), "Bearer x")
+        self.assertEqual([r["messages"][0]["role"] for r in recebidos], ["system", "system"])
+        self.assertIn("<informacoes_ensinoplus>", recebidos[0]["messages"][0]["content"])
+        self.assertEqual(recebidos[1]["messages"][0]["content"], MELHORAR)
+        self.assertEqual(recebidos[1]["messages"][1]["role"], "user")
